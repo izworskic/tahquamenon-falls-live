@@ -71,3 +71,9 @@ North Star: visitors move from time-and-interest choice to **an evidenced stop**
 ## Follow-up / learning record
 
 The pilot validates P02 map↔card, P06 proof panel, P07 narrative/photo→map and P10 alternatives after failure. Record tested results in the repo and later in central EXPERIENCE_OS_V1. No claim of increased engagement or Google traffic until measured after release.
+
+### River continuity, December 18, 2026
+
+The planner keeps its independent time and interests controls. The Paradise gauge supplies context only. Use latest continuous station observations and approved daily mean normals for Detroit's calendar day (central catalog usgs-flow-normals). Reject seasonal, ice-flagged, stale, future, conflicting and wrong-unit readings. Missing normals leave fresh discharge usable. At a day boundary, wait for a same-day observation before comparison.
+
+Checked the two public USGS responses and replayed normal, missing, flagged and stale flow states in Chromium at 390 and 1440 pixels. The itinerary remained available in all eight cases. NWS requests returned HTTP 403 in the local live probe. No inference of clear weather or a verified alert feed follows from the river test. Existing release checks run through npm run verify. Roll back the scoped change if needed and keep unknown river readings unavailable.

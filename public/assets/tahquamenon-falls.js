@@ -137,14 +137,19 @@ function basePlan() {
   });
 }
 
+function freshFlow(river) {
+  const age = Date.now() - Date.parse(river?.dischargeObservedAt);
+  return river?.fresh === true && age >= 0 && age <= 120 * 60000 && Number.isFinite(river.cfs) ? river.cfs : null;
+}
+
 function liveNote(plan) {
   const d = state.live;
   if (!d) return 'Live weather, river, daylight and hazard context is still loading. The itinerary itself does not depend on a waterfall score.';
   const notes = [];
   if (plan?.seasonalReason) notes.push(plan.seasonalReason);
-  const temp = Number(d.weather?.tempF);
-  const wind = Number(d.weather?.windMph);
-  const rain = Number(d.weather?.precipChance);
+  const temp = d.weather?.tempF;
+  const wind = d.weather?.windMph;
+  const rain = d.weather?.precipChance;
   if (Number.isFinite(temp)) {
     if (temp >= 82) notes.push(`${Math.round(temp)}°F: put longer walking earlier and use Lower Falls water/forest shade as the day heats up.`);
     else if (temp <= 36) notes.push(`${Math.round(temp)}°F: keep stops tighter and treat wet boardwalks or stairs cautiously.`);
@@ -154,8 +159,8 @@ function liveNote(plan) {
   if (Number.isFinite(rain) && rain >= 55) notes.push(`${Math.round(rain)}% precipitation chance: prioritize the signature stops before optional trails.`);
   if (d.alertStatus?.verified === false) notes.push('NWS hazard feed is not verified right now; check the official forecast before committing to long trails or river access.');
   else if (Array.isArray(d.alerts) && d.alerts.length) notes.push(`${d.alerts.length} active NWS alert${d.alerts.length === 1 ? '' : 's'}: review before using exposed trails or water access.`);
-  const flow = Number(d.river?.cfs);
-  if (Number.isFinite(flow)) notes.push(`Upper Falls discharge is ${Math.round(flow).toLocaleString()} cfs. That changes spray and visual force, not whether the park is worth visiting.`);
+  const flow = freshFlow(d.river);
+  if (Number.isFinite(flow)) notes.push(`For Upper Falls discharge context, the river gauge near Paradise reads ${Math.round(flow).toLocaleString()} cfs. Spray at the overlooks can vary.`);
   return notes.join(' ') || 'Live conditions are not forcing a change to this itinerary.';
 }
 
@@ -276,16 +281,16 @@ function renderLive() {
   const w = d.weather || {};
   const river = d.river || {};
   const daylight = d.daylight || {};
-  $('#livePill').className = `live-pill ${d.alertStatus?.verified ? 'ok' : 'warn'}`;
-  $('#livePill strong').textContent = d.alertStatus?.verified ? 'Live context verified' : 'Live context partly verified';
+  $('#livePill').className = `live-pill ${d.alertStatus?.verified && freshFlow(river) !== null ? 'ok' : 'warn'}`;
+  $('#livePill strong').textContent = d.alertStatus?.verified && freshFlow(river) !== null ? 'Live context verified' : 'Live context partly verified';
 
-  const temp = Number(w.tempF);
+  const temp = w.tempF;
   $('#weatherValue').textContent = Number.isFinite(temp) ? `${Math.round(temp)}°F` : 'Unavailable';
-  $('#weatherText').textContent = [w.shortForecast, Number.isFinite(Number(w.windMph)) ? `${Math.round(Number(w.windMph))} mph wind` : null].filter(Boolean).join(' · ') || 'Verify current forecast.';
+  $('#weatherText').textContent = [w.shortForecast, Number.isFinite(w.windMph) ? `${Math.round(w.windMph)} mph wind` : null].filter(Boolean).join(' · ') || 'Verify current forecast.';
 
-  const cfs = Number(river.cfs);
+  const cfs = freshFlow(river);
   $('#riverValue').textContent = Number.isFinite(cfs) ? `${Math.round(cfs).toLocaleString()} cfs` : 'Unavailable';
-  $('#riverText').textContent = Number.isFinite(cfs) ? `${d.decision?.flowContext || 'Observed flow'} · useful for spray and visual force, not a go/no-go score.` : 'Fresh USGS discharge is not available.';
+  $('#riverText').textContent = Number.isFinite(cfs) ? `Near Paradise · ${new Date(river.dischargeObservedAt).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZone:'America/Detroit'})} ET · ${river.approval || 'USGS'}${river.stats ? ' · ' + d.decision.flowContext + ' compared with historical daily means' : ' · historical comparison unavailable'}.` : 'Fresh USGS discharge is not available.';
 
   if (daylight.sunset) {
     const sunset = new Date(daylight.sunset);
