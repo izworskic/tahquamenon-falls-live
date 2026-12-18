@@ -88,6 +88,8 @@ try {
   }
   const noJs=await browser.newContext({javaScriptEnabled:false,viewport:{width:390,height:800}});
   const staticPage=await noJs.newPage();
+  // Verify the offline HTML contract even if remote photography or styles hang.
+  await staticPage.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
   await staticPage.goto(origin+'/tahquamenon-falls/');
   assert.ok(await staticPage.locator('#experienceStopList a[href*="michigan.gov"]').count()>=3,'Static DNR fallback links needed');
   assert.ok(await staticPage.locator('.experience-photo-credit').count()===3,'Photo credits must be in static HTML');
