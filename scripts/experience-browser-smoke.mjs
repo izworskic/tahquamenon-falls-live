@@ -25,6 +25,9 @@ try {
   await mkdir('artifacts',{recursive:true});
   for (const width of [360, 390, 768, 1440]) {
     const context = await browser.newContext({viewport:{width,height:900},reducedMotion:'reduce'});
+    // Third-party fonts can stall document.fonts.ready during screenshots.
+    // Keep map/photo interactions and all layout assertions under the system stack.
+    await context.route(/^https:\/\/fonts\.(?:googleapis|gstatic)\.com\//, r=>r.abort());
     const page = await context.newPage();
     const errors=[];
     page.on('pageerror',e=>{errors.push(e.message);console.error('[browser pageerror]',e.message);});
@@ -88,13 +91,15 @@ try {
   }
   const noJs=await browser.newContext({javaScriptEnabled:false,viewport:{width:390,height:800}});
   const staticPage=await noJs.newPage();
+  // Verify the offline HTML contract even if remote photography or styles hang.
+  await staticPage.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
   await staticPage.goto(origin+'/tahquamenon-falls/');
   assert.ok(await staticPage.locator('#experienceStopList a[href*="michigan.gov"]').count()>=3,'Static DNR fallback links needed');
   assert.ok(await staticPage.locator('.experience-photo-credit').count()===3,'Photo credits must be in static HTML');
   await noJs.close();
 
   const offline=await browser.newContext({viewport:{width:390,height:800}});
-  await offline.route('**/unpkg.com/**',route=>route.abort());
+  await offline.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
   const broken=await offline.newPage();
   await broken.route('**/api/**',route=>route.fulfill({status:503,contentType:'application/json',body:'{}'}));
   await broken.goto(origin+'/tahquamenon-falls/',{waitUntil:'domcontentloaded'});

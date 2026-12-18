@@ -8,6 +8,7 @@ const statsCache = new Map();
 
 const clamp = (value, min = 0, max = 100) => Math.min(max, Math.max(min, value));
 const safeNumber = (value) => {
+  if (value == null || value === '') return null;
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
 };
@@ -24,75 +25,71 @@ async function fetchJson(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
   }
 }
 
-async function fetchText(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(url, { ...options, signal: controller.signal });
-    if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
-    return await response.text();
-  } finally {
-    clearTimeout(timer);
-  }
-}
+const station = 'USGS-' + USGS_SITE;
+const latest = 'https://api.waterdata.usgs.gov/ogcapi/v1/collections/latest-continuous/items';
+const normals = 'https://api.waterdata.usgs.gov/statistics/v0/observationNormals';
+const numeric = v => (typeof v === 'number' || (typeof v === 'string' && v.trim())) && Number.isFinite(+v);
+const complete = data => data?.type === 'FeatureCollection' && Array.isArray(data.features) &&
+  !data.next && !data.links?.some(link => link.rel === 'next');
 
-function parseUsgsSeries(payload) {
-  const out = {
-    cfs: null,
-    gageHeightFt: null,
-    precipIn: null,
-    observedAt: null,
-    dischargeObservedAt: null,
-    stageObservedAt: null,
-    precipObservedAt: null
-  };
-  const series = payload?.value?.timeSeries || [];
-  for (const item of series) {
-    const code = item?.variable?.variableCode?.[0]?.value;
-    const values = item?.values?.[0]?.value || [];
-    const latest = values[values.length - 1];
-    if (!latest) continue;
-    const value = safeNumber(latest.value);
-    if (!Number.isFinite(value)) continue;
-
+function parseUsgsSeries(payload, now = Date.now()) {
+  const out = { cfs:null, gageHeightFt:null, precipIn:null, observedAt:null,
+    dischargeObservedAt:null, stageObservedAt:null, precipObservedAt:null };
+  if (!complete(payload) || payload.numberReturned !== payload.features.length ||
+      !Array.isArray(payload.links)) return out;
+  for (const [code, unit, field, time] of [
+    ['00060','ft^3/s','cfs','dischargeObservedAt'],
+    ['00065','ft','gageHeightFt','stageObservedAt'],
+    ['00045','in','precipIn','precipObservedAt']
+  ]) {
+    const rows = payload.features.filter(f => f?.type === 'Feature' &&
+      f.properties?.monitoring_location_id === station && f.properties.parameter_code === code);
+    // Multiple instruments or a flagged/seasonal value need review. Never borrow another clock.
+    if (rows.length !== 1) continue;
+    const r = rows[0].properties;
+    const at = Date.parse(r.time);
+    if (!Number.isFinite(at) || typeof r.time !== 'string' || !/(Z|[+-]\d\d:\d\d)$/.test(r.time) ||
+        at > now || now - at > MAX_USGS_AGE_MIN * 60000 ||
+        r.unit_of_measure !== unit || !numeric(r.value) || +r.value <= -9999 ||
+        (code !== '00065' && +r.value < 0) ||
+        (code !== '00045' && r.statistic_id !== '00011') ||
+        !['Approved','Provisional'].includes(r.approval_status) ||
+        !(r.qualifier === null || r.qualifier === '' || (Array.isArray(r.qualifier) && !r.qualifier.length))) continue;
+    out[field] = +r.value;
+    out[time] = r.time;
     if (code === '00060') {
-      out.cfs = value;
-      out.dischargeObservedAt = latest.dateTime;
-      // River freshness must be tied to the discharge observation, never a newer stage/precip timestamp.
-      out.observedAt = latest.dateTime;
-    }
-    if (code === '00065') {
-      out.gageHeightFt = value;
-      out.stageObservedAt = latest.dateTime;
-    }
-    if (code === '00045') {
-      out.precipIn = value;
-      out.precipObservedAt = latest.dateTime;
+      out.observedAt = r.time;
+      out.approval = r.approval_status;
     }
   }
   return out;
 }
 
-function parseStatsRdb(text, month, day) {
-  const lines = String(text || '').split(/\r?\n/).filter(line => line && !line.startsWith('#'));
-  if (lines.length < 3) return null;
-  const headers = lines[0].split('\t');
-  const dataLines = lines.slice(2);
-  const monthKey = headers.findIndex(h => h === 'month_nu');
-  const dayKey = headers.findIndex(h => h === 'day_nu');
-  const p05Key = headers.findIndex(h => h === 'p05_va');
-  const p25Key = headers.findIndex(h => h === 'p25_va');
-  const p50Key = headers.findIndex(h => h === 'p50_va');
-  const p75Key = headers.findIndex(h => h === 'p75_va');
-  const p95Key = headers.findIndex(h => h === 'p95_va');
-  const meanKey = headers.findIndex(h => h === 'mean_va');
-  const countKey = headers.findIndex(h => h === 'count_nu');
-  const row = dataLines.map(line => line.split('\t')).find(cols => Number(cols[monthKey]) === month && Number(cols[dayKey]) === day);
-  if (!row) return null;
-  const read = idx => idx >= 0 ? safeNumber(row[idx]) : null;
-  return {
-    p05: read(p05Key), p25: read(p25Key), median: read(p50Key), p75: read(p75Key), p95: read(p95Key), mean: read(meanKey), years: read(countKey)
-  };
+function parseNormals(payload, day) {
+  if (!complete(payload) || payload.next !== null) return null;
+  const matches = [];
+  for (const f of payload.features) {
+    if (f?.type !== 'Feature' || f.properties?.monitoring_location_id !== station ||
+        !Array.isArray(f.properties.data)) continue;
+    for (const series of f.properties.data) {
+      if (series?.parameter_code !== '00060' || series.parent_statistic_id !== '00003' ||
+          series.unit_of_measure !== 'ft^3/s' || !Array.isArray(series.values)) continue;
+      for (const row of series.values) {
+        if (row?.time_of_year === day && row.time_of_year_type === 'day_of_year' &&
+            row.computation === 'percentile') matches.push(row);
+      }
+    }
+  }
+  if (matches.length !== 1) return null;
+  const r = matches[0];
+  if (r.approval_status !== 'approved' || !Number.isInteger(r.sample_count) || r.sample_count < 20 ||
+      !Array.isArray(r.percentiles) || !Array.isArray(r.values) || r.percentiles.length !== r.values.length) return null;
+  const keys = r.percentiles.map(Number);
+  if (new Set(keys).size !== keys.length) return null;
+  const bands = [5,25,50,75,95].map(n => r.values[keys.indexOf(n)]);
+  if (bands.some((v,i) => !numeric(v) || +v < 0 || (i && +v < +bands[i-1]))) return null;
+  const [p05,p25,median,p75,p95] = bands.map(Number);
+  return { p05,p25,median,p75,p95,mean:null,years:r.sample_count,day };
 }
 
 function percentileEstimate(cfs, stats) {
@@ -238,27 +235,30 @@ function detroitDateParts(date = new Date()) {
   };
 }
 
-async function getDailyStats(month, day) {
-  const key = `${month}-${day}`;
-  const cached = statsCache.get(key);
+async function getDailyStats(day, url) {
+  const cached = statsCache.get(day);
   if (cached && Date.now() - cached.savedAt < 18 * 60 * 60 * 1000) return cached.value;
-  const statsUrl = `https://waterservices.usgs.gov/nwis/stat/?format=rdb&site=${USGS_SITE}&parameterCd=00060&statReportType=daily&statType=all`;
-  const text = await fetchText(statsUrl, { headers: { 'User-Agent': USER_AGENT } });
-  const value = parseStatsRdb(text, month, day);
-  statsCache.clear();
-  statsCache.set(key, { savedAt: Date.now(), value });
+  const value = parseNormals(await fetchJson(url, { headers: { 'User-Agent': USER_AGENT } }), day);
+  if (value) {
+    statsCache.clear();
+    statsCache.set(day, { savedAt: Date.now(), value });
+  }
   return value;
 }
 
 async function getUsgs() {
-  const ivUrl = `https://waterservices.usgs.gov/nwis/iv/?format=json&sites=${USGS_SITE}&parameterCd=00060,00065,00045&siteStatus=all`;
-  const statsUrl = `https://waterservices.usgs.gov/nwis/stat/?format=rdb&site=${USGS_SITE}&parameterCd=00060&statReportType=daily&statType=all`;
   const { month, day } = detroitDateParts();
+  const md = [month, day].map(n => String(n).padStart(2,'0')).join('-');
+  const ivUrl = latest + '?f=json&monitoring_location_id=' + station + '&parameter_code=00060,00065,00045&limit=100';
+  const statsUrl = normals + '?' + new URLSearchParams({monitoring_location_id:station,
+    parameter_code:'00060',normal_type:'DOY',start_date:md,end_date:md,computation_type:'percentile',page_size:'10'});
   const [iv, stats] = await Promise.all([
     fetchJson(ivUrl, { headers: { 'User-Agent': USER_AGENT } }),
-    getDailyStats(month, day).catch(() => null)
+    getDailyStats(md, statsUrl).catch(() => null)
   ]);
-  return { river: parseUsgsSeries(iv), stats, urls: { ivUrl, statsUrl } };
+  const river = parseUsgsSeries(iv);
+  const local = river.observedAt && detroitDateParts(new Date(river.observedAt));
+  return { river, stats: local?.month === month && local.day === day ? stats : null, urls:{ivUrl,statsUrl} };
 }
 
 function parseNwsWind(text) {
@@ -448,4 +448,4 @@ export default async function handler(req, res) {
   return res.status(200).json(payload);
 }
 
-export { parseUsgsSeries, scoreWeather, buildDecision };
+export { parseUsgsSeries, parseNormals, scoreWeather, buildDecision };
