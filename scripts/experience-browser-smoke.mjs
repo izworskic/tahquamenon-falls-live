@@ -25,6 +25,9 @@ try {
   await mkdir('artifacts',{recursive:true});
   for (const width of [360, 390, 768, 1440]) {
     const context = await browser.newContext({viewport:{width,height:900},reducedMotion:'reduce'});
+    // Third-party fonts can stall document.fonts.ready during screenshots.
+    // Keep map/photo interactions and all layout assertions under the system stack.
+    await context.route(/^https:\/\/fonts\.(?:googleapis|gstatic)\.com\//, r=>r.abort());
     const page = await context.newPage();
     const errors=[];
     page.on('pageerror',e=>{errors.push(e.message);console.error('[browser pageerror]',e.message);});
@@ -96,7 +99,7 @@ try {
   await noJs.close();
 
   const offline=await browser.newContext({viewport:{width:390,height:800}});
-  await offline.route('**/unpkg.com/**',route=>route.abort());
+  await offline.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
   const broken=await offline.newPage();
   await broken.route('**/api/**',route=>route.fulfill({status:503,contentType:'application/json',body:'{}'}));
   await broken.goto(origin+'/tahquamenon-falls/',{waitUntil:'domcontentloaded'});
