@@ -77,3 +77,9 @@ The pilot validates P02 map↔card, P06 proof panel, P07 narrative/photo→map a
 The planner keeps its independent time and interests controls. The Paradise gauge supplies context only. Use latest continuous station observations and approved daily mean normals for Detroit's calendar day (central catalog usgs-flow-normals). Reject seasonal, ice-flagged, stale, future, conflicting and wrong-unit readings. Missing normals leave fresh discharge usable. At a day boundary, wait for a same-day observation before comparison.
 
 Checked the two public USGS responses and replayed normal, missing, flagged and stale flow states in Chromium at 390 and 1440 pixels. The itinerary remained available in all eight cases. NWS requests returned HTTP 403 in the local live probe. No inference of clear weather or a verified alert feed follows from the river test. Existing release checks run through npm run verify. Roll back the scoped change if needed and keep unknown river readings unavailable.
+
+### X preview cards, December 31, 2026
+
+Tahquamenon and Shoshone use separate 1200 × 630 title cards. The footer and the X image description identify Chris Izworski. The page photographs, credits, Open Graph metadata, maps, data sources and fallback behavior stay in place.
+
+The local production build passed the repository verification suite. Each built page had one large X card and a description with the page credit. Both JPEGs returned HTTP 200 on chrisizworski.com and matched the files whose footer text was checked with OCR. These checks cover the rendered files and the local HTML. Check the public HTML again after deployment. Reverting this preview change restores the previous X tags.
