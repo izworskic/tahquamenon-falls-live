@@ -12,6 +12,7 @@ const data={window:{}};
 vm.runInNewContext(placesJs,data,{timeout:1000});
 const places=data.window.TAHQUAMENON_PLACES;
 assert.equal(places.length,17,'All original park locations must remain');
+assert.match(html,/<title>Tahquamenon Falls Visit Planner \| [^<]+ \| Chris Izworski<\/title>/,'The page title must name its maker after the written title');
 for(const p of places){
  assert.ok(p.description?.split(/\s+/).length>=35,p.id+' needs a substantial, useful park explanation');
  assert.ok(p.description?.split(/\s+/).length<=135,p.id+' should remain scannable in a map panel');
